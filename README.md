@@ -24,7 +24,7 @@ To change the shortcut, click it in the extension's header.
 
 Each account's login lives in a few cookies (`sessionid`, `ds_user_id` and some others). The extension saves those per account and swaps them on a switch. Device cookies stay put, so Instagram sees one device with several accounts.
 
-After your second save, the extension compares the two accounts and works out which cookies to swap.
+After your second save, the extension compares the two accounts and works out which cookies to swap. If you switch away from a login you haven't saved, it's saved for you, so you don't lose it (unless you deleted that account while logged in to it).
 
 If Instagram ends a session (password change, new IP, its own checks), the account shows a red **!**. Log in to it and save again.
 
@@ -39,7 +39,7 @@ In the editor:
 - **♫** adds music from Instagram's website search. Pick a song, then choose the part that plays (it starts at the song's chorus, as on the phone). Click the song card to change the part again.
 - Drag a text or the song card onto the bin to remove it. `Esc` closes the text, music or song-part controls first, then the editor.
 
-A photo with a song becomes a 15-second video; a video plays the song instead of its own sound (up to 60 seconds). The song is mixed into the video and the card is drawn on it, so it isn't a tappable Instagram music sticker. A video you've edited, or any story with a song, is recorded in real time before it uploads: keep the tab open until it's done. A photo without a song needs no recording. Drawing and other stickers aren't available.
+A photo with a song becomes a 15-second video; a video plays the song instead of its own sound (up to 60 seconds). The song is mixed into the video and the card is drawn on it, so it isn't a tappable Instagram music sticker. A video you've edited, one that isn't a 9:16 MP4 or MOV of up to a minute, or any story with a song, is recorded in real time before it uploads: keep the tab open until it's done. A photo without a song needs no recording. Drawing and other stickers aren't available.
 
 ## Buttons on bot DMs
 
@@ -50,8 +50,8 @@ Automated DMs (the "comment and I'll DM you the link" kind) often carry buttons 
 - **Open saved posts after a switch**: on by default. Turn it off to reload the page you're on.
 - **Clear site data on switch**: turn this on if the old account's feed sticks after a switch.
 - **Video player**: each of these can be turned off on its own.
-  - **Seek bar**, **Volume slider**, **Playback speed** (0.25× to 16×) and **Fullscreen button** show in a bar when you hover a video. In fullscreen, the browser's own controls take over. Volume and sound on/off are remembered, however you change them (including the fullscreen controls). A remembered unmute applies right away if Chrome allows sound on Instagram before a click (it does once you often watch with sound there), otherwise on your first click or key press.
-  - **Transcript button** (CC in the bar): shows and copies a Reel's text. It uses Instagram's own auto-captions when the Reel has them (few do); otherwise it transcribes the audio on your computer with Whisper (base, multilingual, language detected automatically). That runs on the CPU, takes about half the Reel's length, and the first time downloads an 80 MB speech model (the panel shows progress) from Hugging Face, which is then cached. Nothing is sent to a paid service.
+  - **Seek bar**, **Volume slider**, **Playback speed** (0.25× to 16×) and **Fullscreen button** show in a bar when you hover a video. In fullscreen, the browser's own controls take over. The speed you pick carries over to the next videos until you reload the page (not to stories). Volume and sound on/off are remembered, however you change them (including the fullscreen controls). A remembered unmute applies right away if Chrome allows sound on Instagram before a click (it does once you often watch with sound there), otherwise on your first click or key press.
+  - **Transcript button** (CC in the bar): shows and copies a Reel's text. It uses Instagram's own auto-captions when the Reel has them (few do); otherwise it transcribes the audio on your computer with Whisper (base, multilingual, language detected automatically). That runs on the CPU, takes about half the Reel's length, and the first time downloads an 80 MB speech model (the panel shows progress) from Hugging Face, which is then cached. Closing the panel stops it. Nothing is sent to a paid service.
   - **Auto-scroll Reels**: on instagram.com/reels, moves to the next Reel when one ends.
   - **Keyboard shortcuts**: `Space` plays/pauses, `M` mutes/unmutes, `F` toggles fullscreen, `←` / `→` go back or forward 5 seconds. In stories and the post viewer (opened from Saved, a profile or Explore) plain arrows stay Instagram's for changing story or post, and `Shift+←` / `Shift+→` seek instead. `Space` only plays/pauses on Reels, posts, stories and in fullscreen; on the feed, profiles and Explore it scrolls the page as usual. They act on the fullscreen video, else the one under the pointer, else the one playing.
   - **Keep playing in background**: videos don't pause when you switch to another tab.

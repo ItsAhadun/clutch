@@ -3,6 +3,7 @@
 const DEFAULTS = {
   accounts: {},
   active: null,
+  forgot: null, // account deleted while logged in to it, so a switch doesn't save it again
   identityNames: null,
   settings: { goHome: true, clearStorage: false },
 };

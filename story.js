@@ -25,6 +25,12 @@
     el.addEventListener(type, ok, { once: true });
     el.addEventListener("error", no, { once: true });
   });
+  // A video that isn't on the page has nothing to draw at "loadeddata" unless a frame was asked for.
+  const firstFrame = async v => {
+    const shown = new Promise(r => v.requestVideoFrameCallback(r));
+    await once(v, "loadeddata");
+    if (v.videoWidth) await Promise.race([shown, sleep(1000)]);
+  };
   const fmt = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
   // The Redux store, found by walking up React's fiber tree from <main>.
@@ -70,11 +76,13 @@
 
       dialog { width: min-content; padding: 0; border: 0; border-radius: 12px; overflow: clip; color: rgb(var(--ig-primary-text));
                background: rgb(var(--ig-elevated-background)); }
+      dialog:focus-visible { outline: none; }
       dialog::backdrop { background: rgba(0, 0, 0, .65); }
       form { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; }
       form button { font-size: 14px; font-weight: 600; border: 0; border-radius: 8px; padding: 7px 16px; }
       .cancel { background: none; color: rgb(var(--ig-primary-text)); }
       .share { background: rgb(var(--ig-primary-button)); color: #fff; }
+      .share:disabled { opacity: .5; cursor: default; }
 
       /* The story: a 1080x1920 world scaled to the frame, so what you see is what gets drawn. */
       /* clip, not hidden: hidden still lets the caret scroll the frame sideways while typing */
@@ -134,7 +142,7 @@
       <span>Your story</span>
     </button>
     <input type="file" accept="image/*,video/*" hidden>
-    <dialog aria-label="Add to your story">
+    <dialog tabindex="-1" aria-label="Add to your story">
       <div class="stage" data-mode="tools">
         <div class="world"></div>
         <div class="panel p-tools tools">
@@ -172,21 +180,26 @@
   const $ = s => root.querySelector(s);
   const bubble = $(".bubble"), picker = $("input"), dialog = $("dialog"), stage = $(".stage"), world = $(".world");
   const trash = $(".trash"), size = $(".size"), q = $("[type=search]"), results = $(".results");
-  const startIn = $(".start"), when = $(".when");
-  const mode = m => { stage.dataset.mode = m; };
+  const startIn = $(".start"), when = $(".when"), shareBtn = $(".share");
+  // Switching hides the panel that had focus; without this, focus (and every key) falls to the page behind.
+  const mode = m => { stage.dataset.mode = m; dialog.focus(); };
   new ResizeObserver(() => { world.style.scale = stage.clientWidth / W; }).observe(stage);
   // Typing here must not reach Instagram's shortcuts. video.js's run first (a window capture listener),
   // so it skips anything from inside the data-clutch-editor host instead.
   for (const t of ["keydown", "keyup", "keypress"]) dialog.addEventListener(t, e => e.stopPropagation());
 
   bubble.onclick = () => picker.click();
+  let picked; // the latest file chosen, while it loads
   picker.onchange = async () => {
     const file = picker.files[0];
     picker.value = "";
     if (!file) return;
+    picked = file;
     let s;
     try { s = await load(file); }
     catch { return toast("This file can't be opened. Try a JPEG, PNG or MP4."); }
+    // A newer pick, or an editor already open: showing both would post both.
+    if (picked !== file || dialog.open) return s.url && URL.revokeObjectURL(s.url);
     if (await show(s)) share(s);
     else if (s.url) URL.revokeObjectURL(s.url);
   };
@@ -204,8 +217,9 @@
     if (s.video) {
       s.url = URL.createObjectURL(file);
       el = s.src = Object.assign(document.createElement("video"), { src: s.url, muted: true, loop: true, playsInline: true });
-      try { await once(el, "loadeddata"); } catch (e) { URL.revokeObjectURL(s.url); throw e; }
+      try { await firstFrame(el); } catch (e) { URL.revokeObjectURL(s.url); throw e; }
       nw = el.videoWidth; nh = el.videoHeight;
+      if (!nw) { URL.revokeObjectURL(s.url); throw new Error("no picture this browser can decode"); }
     } else {
       s.src = await createImageBitmap(file);
       nw = s.src.width; nh = s.src.height;
@@ -233,17 +247,29 @@
     q.value = "";
     results.replaceChildren();
     mode("tools");
+    loading = null;
+    shareBtn.disabled = false;
     dialog.returnValue = "";
+    // Out of Instagram's tree while editing: a re-render of the stories bar would kill the open dialog.
+    bubble.style.display = "none";
+    document.documentElement.append(host);
     dialog.showModal();
     s.src.play?.();
     return new Promise(done => dialog.addEventListener("close", () => {
-      endEdit();
+      endEdit(); // Esc twice in a row closes without a submit
       hush();
       s.src.pause?.();
       world.replaceChildren();
+      world.onpointermove = world.onpointerup = world.onpointercancel = null; // Esc in the middle of a drag
+      stage.classList.remove("dragging");
+      trash.classList.remove("over");
+      bubble.style.display = "";
+      mount();
       done(dialog.returnValue === "share");
     }, { once: true }));
   }
+  // On submit, before the dialog hides: a hidden text has no size or line breaks to export.
+  $("form").onsubmit = endEdit;
   // Esc leaves text, music search or the song picker first; only from the plain editor does it cancel.
   dialog.oncancel = e => {
     if (stage.dataset.mode === "tools") return;
@@ -374,6 +400,7 @@
   // Music. The phone app's music API refuses the website, but Instagram's web search returns songs
   // with their audio files, which load from the page.
   let ac, playing, searching;
+  let loading; // the latest song picked; an older one still downloading gives way to it
   const audio = () => (ac ??= new AudioContext());
   const hush = () => { playing?.stop(); playing = null; };
   const segLen = s => (s.video ? Math.min(s.src.duration, 60) : 15); // a photo with a song becomes a 15s video
@@ -413,14 +440,15 @@
   };
 
   async function pick(m) {
-    const s = S;
+    const s = S, id = (loading = {});
+    shareBtn.disabled = true; // or the story goes out without the song
     mode("seg");
     when.textContent = "Loading…";
     try {
       const [buf, el] = await Promise.all([
         fetch(m.progressive_download_url).then(r => r.arrayBuffer()).then(b => audio().decodeAudioData(b)),
         sticker(m)]);
-      if (S !== s || !dialog.open) return;
+      if (loading !== id || !dialog.open) return;
       if (s.music) remove(s.music.item);
       const item = { el, t: { x: W / 2, y: H * 0.72, s: 1, r: 0 }, draw: g => g.drawImage(el, -el.width / 2, -el.height / 2) };
       s.items.push(item);
@@ -433,8 +461,8 @@
       startIn.onchange();
     } catch (e) {
       console.error("[Clutch] music", e);
-      if (S === s) when.textContent = "Couldn't load this song";
-    }
+      if (loading === id) when.textContent = "Couldn't load this song";
+    } finally { if (loading === id) shareBtn.disabled = false; }
   }
   // Plays the chosen part on a loop while you edit.
   startIn.oninput = () => { when.textContent = fmt(+startIn.value); };
@@ -491,15 +519,18 @@
   }
   const edited = s => s.items.length || s.media.t.x !== W / 2 || s.media.t.y !== H / 2 || s.media.t.s !== 1 || s.media.t.r;
 
-  // A photo becomes a JPEG; an untouched video goes as it is; anything else is recorded as an MP4
-  // in real time, with the song or the video's own sound.
+  // The file already is what the editor shows, in a form Instagram takes: MP4/MOV, 9:16, up to a minute.
+  const asIs = s => /mp4|quicktime/.test(s.file.type) && s.src.duration <= 60 && W - s.w < 8 && H - s.h < 8;
+
+  // A photo becomes a JPEG; an untouched video goes as it is when it can; anything else is recorded
+  // as an MP4 in real time, with the song or the video's own sound.
   async function render(s) {
     if (!s.video && !s.music) {
       const c = new OffscreenCanvas(W, H);
       paint(c.getContext("2d"), s, s.src);
       return [new File([await c.convertToBlob({ type: "image/jpeg", quality: 0.92 })], "story.jpg", { type: "image/jpeg" })];
     }
-    if (s.video && !s.music && !edited(s)) return [s.file];
+    if (s.video && !s.music && !edited(s) && (asIs(s) || !MIME)) return [s.file];
     if (!MIME) throw new Error("this browser can't record MP4");
     toast("Making your story. Keep this tab open.");
     const c = Object.assign(document.createElement("canvas"), { width: W, height: H }), g = c.getContext("2d");
@@ -509,11 +540,10 @@
     let src = s.src, secs = 15;
     if (s.video) {
       src = Object.assign(document.createElement("video"), { src: s.url, muted: !!s.music, playsInline: true });
-      await once(src, "loadeddata");
+      await firstFrame(src);
       secs = Math.min(src.duration, 60);
       if (!s.music) a.createMediaElementSource(src).connect(dest);
     }
-    if (s.music) secs = Math.min(secs, s.music.buf.duration - s.music.start);
     paint(g, s, src);
     const rec = new MediaRecorder(new MediaStream([...c.captureStream(30).getTracks(), ...dest.stream.getTracks()]),
       { mimeType: MIME, videoBitsPerSecond: 8e6 });
@@ -521,8 +551,9 @@
     rec.ondataavailable = e => chunks.push(e.data);
     rec.start();
     if (s.music) {
-      const song = a.createBufferSource();
-      song.buffer = s.music.buf;
+      // Loops like the preview, so a song shorter than the video doesn't cut it off.
+      const song = Object.assign(a.createBufferSource(),
+        { buffer: s.music.buf, loop: true, loopStart: s.music.start, loopEnd: s.music.buf.duration });
       song.connect(dest);
       song.start(0, s.music.start, secs);
     }
@@ -587,6 +618,7 @@
   // The canvas (a story ring) tells the bar apart from post carousels.
   let shifted;
   function mount() {
+    if (dialog.open) return; // parked outside the bar until the editor closes
     const row = document.documentElement.hasAttribute("data-ifs-story")
       ? document.querySelector('main [role="presentation"] > div:has(> ul > li canvas)') : null;
     if (shifted && shifted !== row) shifted.style.marginLeft = "";

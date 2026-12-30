@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Clutch",
-  "version": "1.1.0",
+  "version": "1.2.0",
+  "minimum_chrome_version": "133",
   "permissions": [
     "cookies",
     "storage",
@@ -32,15 +33,6 @@
     "default_popup": "popup.html"
   },
   "content_scripts": [
-    {
-      "matches": [
-        "https://www.instagram.com/*"
-      ],
-      "js": [
-        "limit.js"
-      ],
-      "run_at": "document_start"
-    },
     {
       "matches": [
         "https://www.instagram.com/*"

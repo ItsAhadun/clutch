@@ -12,14 +12,14 @@
   const FEATURES = [
     ["seek", "Seek bar", "Hover a video and drag the bar to jump to any moment."],
     ["volume", "Volume", "Set the volume from the slider on the player. Volume and sound on/off are remembered."],
-    ["speed", "Playback speed", "Pick anything from 0.25× to 16×."],
+    ["speed", "Playback speed", "Pick anything from 0.25× to 16×. The next videos keep it until you reload."],
     ["fullscreen", "Fullscreen", "Watch any video fullscreen, Reels included."],
     ["transcript", "Transcript", "Press CC on a Reel to copy its text: Instagram's captions if it has them, else transcribed on this computer."],
     ["autoscroll", "Auto-scroll Reels", "Moves to the next Reel when one ends."],
     ["keys", "Keyboard shortcuts", "<kbd>Space</kbd> play/pause, <kbd>M</kbd> mute, <kbd>F</kbd> fullscreen, " +
       "<kbd>←</kbd> <kbd>→</kbd> back or forward 5 seconds (<kbd>Shift</kbd> with them in stories and posts, " +
       "where the arrows change story or post), <kbd>↑</kbd> <kbd>↓</kbd> volume in fullscreen."],
-    ["search", "Search", "<kbd>Ctrl</kbd>+<kbd>F</kbd> opens Explore with the search box ready to type in."],
+    ["search", "Search", "<kbd>Ctrl</kbd>+<kbd>F</kbd> opens Explore with the search box ready to type in (Instagram in English only)."],
     ["background", "Keep playing in background", "Videos keep playing when you switch to another tab."],
     ["story", "Your story", "The <b>Your story</b> button at the start of the stories bar posts a photo or video to your story, with text and music."],
     ["menu", "Feature menu", "Press <kbd>?</kbd> on Instagram to open this list."],
@@ -113,7 +113,7 @@
         <button class="cc" aria-label="Transcript" title="Transcript">CC</button>
       </div>
     </div>
-    <button class="corner" aria-label="Clutch features" title="Features (?)">?</button>
+    <button class="corner" aria-label="Clutch features" title="Features (?)" hidden>?</button>
     <div class="menu" role="dialog" aria-label="Clutch features" hidden>
       <h2>Clutch</h2>
       <ul></ul>
@@ -137,32 +137,36 @@
   // down: every page listener below is registered with this signal, and the old controls go.
   document.dispatchEvent(new Event("clutch:video"));
   const stop = new AbortController(), { signal } = stop;
-  document.addEventListener("clutch:video", () => { stop.abort(); hide(); host.remove(); }, { signal });
+  document.addEventListener("clutch:video", () => { stop.abort(); hide(); host.remove(); cancelJob(); }, { signal });
 
   // Keep our clicks and keys away from Instagram's document-level listeners.
   for (const t of ["click", "dblclick", "pointerdown", "pointerup", "mousedown", "mouseup", "keydown"])
     host.addEventListener(t, e => e.stopPropagation());
 
   // ---- Player bar ----
-  let cur = null, dragging = false, looping = false;
+  let cur = null, dragging = false, ticking;
   const lastTime = new WeakMap(); // per video, for spotting a Reel looping back to the start
 
+  // The bar stays put while a slider is dragged (the pointer may drift off the video) and while the
+  // speed list is open (it's a window of its own, so reaching it leaves the page).
+  const busy = () => dragging || speed.matches(":open");
   function hide() { cur = null; bar.hidden = true; }
   function show(v) {
     cur = v;
     bar.hidden = false;
-    if (!looping) { looping = true; requestAnimationFrame(tick); }
+    tick();
   }
   function tick() {
-    if (cur && (!cur.isConnected || blocked(cur))) hide();
-    if (!cur) return (looping = false);
+    clearTimeout(ticking);
+    if (cur && (!cur.isConnected || !busy() && blocked(cur))) hide();
+    if (!cur) return;
     const r = cur.getBoundingClientRect(), d = cur.duration;
     Object.assign(bar.style, { left: `${r.left}px`, top: `${barBottom(r)}px`, width: `${r.width}px` });
     if (!dragging) seek.value = isFinite(d) && d ? cur.currentTime / d * 1000 : 0;
     timeEl.textContent = `${time(cur.currentTime)} / ${time(d)}`;
     if (!dragging) vol.value = cur.muted ? 0 : cur.volume;
     if (+speed.value !== cur.playbackRate) speed.value = cur.playbackRate;
-    requestAnimationFrame(tick);
+    ticking = setTimeout(tick, 100); // not every frame: blocked() and barBottom() measure a lot of the page
   }
 
   // Stories lay the reply box and like/share buttons over the video's bottom edge; sit above them.
@@ -216,16 +220,18 @@
   const players = () => [...document.querySelectorAll("video")].filter(v => !v.closest("a[href]"));
   document.addEventListener("pointermove", e => {
     px = e.clientX; py = e.clientY;
-    if (dragging || e.target === host) return;
+    if (!e.buttons) dragging = pressed = false; // in case the release never reached the page
+    if (busy() || (e.target === host && cur && under(cur, px, py))) return;
     const v = BAR.some(on) && players().find(v => under(v, px, py) && !blocked(v));
     if (v && v !== cur) show(v);
     else if (!v && cur) hide();
   }, { passive: true, signal });
   document.addEventListener("scroll", hide, { capture: true, passive: true, signal });
-  document.documentElement.addEventListener("mouseleave", () => dragging || hide(), { signal });
+  document.documentElement.addEventListener("mouseleave", () => busy() || hide(), { signal });
 
-  bar.addEventListener("pointerdown", () => { dragging = true; });
-  document.addEventListener("pointerup", () => { dragging = false; }, { capture: true, signal });
+  bar.addEventListener("pointerdown", e => { dragging = e.target.type === "range"; });
+  for (const t of ["pointerup", "pointercancel"])
+    document.addEventListener(t, () => { dragging = false; }, { capture: true, signal });
 
   seek.oninput = () => {
     if (!cur || !isFinite(cur.duration)) return;
@@ -239,41 +245,51 @@
     .map(s => s.closest('button, [role="button"]'))
     .find(b => { const r = b?.getBoundingClientRect(); return r && under(v, r.left + r.width / 2, r.top + r.height / 2); });
   const audioButton = v => igButton(v, 'svg[aria-label^="Audio is"]');
-  // Volume is per <video>, so carry the last level set here over to every video that plays.
-  // It and sound on/off are remembered across pages and reloads (storage.sync, like the settings).
-  let volume = null, muted = true;
-  chrome.storage.sync.get({ volume: null, muted: true }).then(s => ({ volume, muted } = s));
-  document.addEventListener("play", e => {
-    if (volume !== null && e.target instanceof HTMLVideoElement) e.target.volume = volume;
-  }, { capture: true, signal });
+  // Volume and speed are per <video>, so carry the last ones set here over to every video that plays.
+  // Volume and sound on/off are remembered across pages and reloads (storage.sync, like the settings,
+  // and loaded with them below). Speed lasts until a reload, and skips stories and grid previews.
+  let volume = null, muted = true, rate = null;
+  const carry = v => {
+    if (!(v instanceof HTMLVideoElement)) return;
+    if (volume !== null && on("volume")) v.volume = volume;
+    if (rate !== null && on("speed") && !v.closest("a[href]") && !location.pathname.startsWith("/stories/")) setRate(v, rate);
+  };
+  document.addEventListener("play", e => carry(e.target), { capture: true, signal });
   // Remember sound changes however the user made them: Instagram's audio button, our bar and keys,
   // clicking the video, or the native controls in fullscreen. Instagram also mutes videos by itself
   // (every fresh page, every video it sets up), so only count a change on a video that has already
   // played a moment, made during or just after a click or key press.
   let inputAt = 0, pressed = false, saveAt;
   addEventListener("pointerdown", () => { pressed = true; inputAt = Date.now(); }, { capture: true, signal });
-  addEventListener("pointerup", () => { pressed = false; inputAt = Date.now(); }, { capture: true, signal });
+  for (const t of ["pointerup", "pointercancel"])
+    addEventListener(t, () => { pressed = false; inputAt = Date.now(); }, { capture: true, signal });
   addEventListener("keydown", () => { inputAt = Date.now(); }, { capture: true, signal });
+  const byUser = () => pressed || Date.now() - inputAt <= 1000;
   document.addEventListener("volumechange", e => {
     const v = e.target;
-    if (!(v instanceof HTMLVideoElement) || v.currentTime < 0.3) return;
-    if (!pressed && Date.now() - inputAt > 1000) return;
+    if (!(v instanceof HTMLVideoElement) || v.currentTime < 0.3 || !byUser()) return;
     muted = v.muted || v.volume === 0;
     if (!muted) volume = v.volume;
     clearTimeout(saveAt); // sync allows ~2 writes/s, so save once the changes settle
     saveAt = setTimeout(() => chrome.storage.sync.set(muted ? { muted } : { muted, volume }), 600);
   }, { capture: true, signal });
-  let toggledAt = 0;
-  vol.oninput = () => {
-    if (!cur) return;
-    const mute = +vol.value === 0;
-    // One press per drag: Instagram applies it asynchronously, so cur.muted lags for a moment.
-    if (cur.muted !== mute && Date.now() - toggledAt > 500) {
+  let toggledAt = 0, settle;
+  // Level 0 is muting, so the last audible level is what M or the audio button brings back.
+  function setVolume(v, level) {
+    const mute = level === 0;
+    // One press at a time: Instagram applies it asynchronously, so v.muted lags for a moment.
+    if (v.muted !== mute && Date.now() - toggledAt > 500) {
       toggledAt = Date.now();
-      const b = audioButton(cur);
-      b ? b.click() : (cur.muted = mute);
+      const b = audioButton(v);
+      b ? b.click() : (v.muted = mute);
     }
-    if (!mute) for (const v of document.querySelectorAll("video")) v.volume = volume = +vol.value;
+    if (!mute) for (const x of document.querySelectorAll("video")) x.volume = volume = level;
+  }
+  vol.oninput = () => { clearTimeout(settle); if (cur) setVolume(cur, +vol.value); };
+  // A quick drag to 0 and back skips the second press above, so catch up with where the thumb was let go.
+  vol.onchange = () => {
+    const v = cur, level = +vol.value;
+    if (v && v.muted !== (level === 0)) settle = setTimeout(setVolume, 550, v, level);
   };
   // Instagram starts every page muted, and Chrome blocks sound until the first click or key press
   // on the page, so turn the sound back on once both allow it. Chrome skips that wait on sites you
@@ -282,31 +298,45 @@
   let soundAllowed = false;
   try { const c = new AudioContext(); soundAllowed = c.state === "running"; c.close(); } catch {}
   function restoreSound() {
-    if (muted || !(soundAllowed || navigator.userActivation.hasBeenActive) || Date.now() - toggledAt < 500) return;
+    // Not mid-press: that click may be on Instagram's audio button, and would undo this one.
+    if (muted || pressed || !on("volume") || Date.now() - toggledAt < 500) return;
+    if (!soundAllowed && !navigator.userActivation.hasBeenActive) return;
     const v = onScreen(false);
     const b = v?.muted && audioButton(v);
     if (b) { toggledAt = Date.now(); b.click(); }
   }
   const restoreSoon = () => setTimeout(restoreSound, 300); // after Instagram applies its own state
   document.addEventListener("play", restoreSoon, { capture: true, signal });
-  for (const t of ["pointerdown", "keydown"]) addEventListener(t, restoreSoon, { capture: true, once: true, signal });
+  for (const t of ["pointerup", "keydown"]) addEventListener(t, function first() {
+    if (!navigator.userActivation.hasBeenActive) return; // Shift, Esc and the like don't unlock sound
+    removeEventListener(t, first, true);
+    restoreSoon();
+  }, { capture: true, signal });
   // defaultPlaybackRate too, so the speed survives Instagram reloading the source.
-  speed.onchange = () => { if (cur) cur.playbackRate = cur.defaultPlaybackRate = +speed.value; };
+  const setRate = (v, r) => { v.playbackRate = v.defaultPlaybackRate = r; };
+  speed.onchange = () => { if (cur) setRate(cur, rate = +speed.value); };
+  // The native controls in fullscreen have a speed menu too. Same rule as for sound: only count a
+  // change made with a click or key press, not Instagram's own.
+  document.addEventListener("ratechange", e => {
+    const v = e.target;
+    if (v === document.fullscreenElement && byUser()) setRate(v, rate = v.playbackRate);
+  }, { capture: true, signal });
   // The bar can't follow into fullscreen (only the video is shown), so hand over to native controls there.
   $(".fs").onclick = () => cur?.requestFullscreen();
   // Instagram styles Reels object-fit: cover, which crops 9:16 to fill a 16:9 screen; letterbox instead.
-  document.addEventListener("fullscreenchange", e => {
-    const v = e.target;
-    if (!(v instanceof HTMLVideoElement)) return;
-    v.controls = v === document.fullscreenElement;
-    if (v.controls) v.style.setProperty("object-fit", "contain", "important");
-    else v.style.removeProperty("object-fit");
+  let full = null; // not e.target: that's the document when the video was removed while fullscreen
+  document.addEventListener("fullscreenchange", () => {
+    if (full) { full.controls = false; full.style.removeProperty("object-fit"); }
+    full = document.fullscreenElement instanceof HTMLVideoElement ? document.fullscreenElement : null;
+    if (full) { full.controls = true; full.style.setProperty("object-fit", "contain", "important"); }
   }, { signal });
 
   // ---- Auto-scroll Reels ----
   let advancedAt = 0;
   function nextReel(v) {
     if (!on("autoscroll") || !location.pathname.startsWith("/reels/") || document.fullscreenElement) return;
+    // Scrubbing, or writing a comment.
+    if (dragging || document.activeElement?.matches("textarea, input, [contenteditable]")) return;
     if (Date.now() - advancedAt < 2000 || !under(v, innerWidth / 2, innerHeight / 2)) return;
     advancedAt = Date.now();
     // ponytail: scrolls the nearest scroll container by one video height and lets Instagram's
@@ -327,7 +357,8 @@
     if (!(v instanceof HTMLVideoElement)) return;
     const prev = lastTime.get(v) ?? 0;
     lastTime.set(v, v.currentTime);
-    if (v.currentTime < prev && prev > v.duration - 1.5) nextReel(v);
+    // timeupdate comes about 4 times a second, so sped up the last one may be further from the end.
+    if (v.currentTime < prev && prev > v.duration - Math.max(1.5, v.playbackRate)) nextReel(v);
   }, { capture: true, signal });
 
   // ---- Transcript ----
@@ -336,6 +367,11 @@
   const tx = $(".tx"), txSrc = $(".tx-src"), txBar = $(".tx-bar"), txText = $(".tx-text"), txCopy = $(".tx-copy");
   const transcripts = new Map(); // shortcode -> { text, source }. Never the signed file URLs: they expire.
   let run = 0; // bumped per click and on close, so a stale request can't fill the panel
+  let port; // to offscreen.js, which stops transcribing when it disconnects
+  function cancelJob() {
+    run++;
+    try { port?.disconnect(); } catch {} // extension reloaded
+  }
 
   // Shortcode of the post page, or in the home feed the post the video sits in. Stories have none.
   const SHORTCODE = /\/(?:reels?|p)\/([\w-]+)/;
@@ -356,8 +392,9 @@
   };
   const languages = new Intl.DisplayNames(["en"], { type: "language" });
   // offscreen.js streams { status, progress } while it works, then { result } or { error }.
+  // Never settles once cancelled: our own disconnect() doesn't fire onDisconnect.
   const speechToText = (url, status) => new Promise((resolve, reject) => {
-    const port = chrome.runtime.connect({ name: "transcribe" });
+    port = chrome.runtime.connect({ name: "transcribe" });
     port.onMessage.addListener(m => {
       if (m.status) return status(m.status, m.progress);
       port.disconnect();
@@ -367,7 +404,7 @@
     port.postMessage({ url });
   });
 
-  async function transcript(code, status) {
+  async function transcript(code, status, id) {
     if (transcripts.has(code)) return transcripts.get(code);
     // Same origin, so the login cookies go along. 936619743392459 is Instagram's web app id (see src/username.js).
     const r = await fetch(`/api/v1/media/${mediaId(code)}/info/`, { headers: { "X-IG-App-ID": "936619743392459" } });
@@ -385,6 +422,7 @@
       if (!url) throw new Error("Instagram didn't list a video file for it");
       status("No Instagram captions, so transcribing on this computer…");
       await ask({ type: "transcriber" }); // opens offscreen.js
+      if (id !== run) throw new Error("cancelled"); // before there was a job to stop; the panel ignores it
       const { text, language } = await speechToText(url, status);
       result = { text, source: `Transcribed on this computer${language ? ` (${languages.of(language)})` : ""}` };
     }
@@ -397,10 +435,11 @@
     try { await navigator.clipboard.writeText(txText.textContent); txCopy.textContent = "Copied"; }
     catch { if (auto !== true) txCopy.textContent = "Copy failed"; }
   };
-  function closeTx() { run++; tx.hidden = true; }
+  function closeTx() { cancelJob(); tx.hidden = true; }
 
   async function transcribe(v) {
-    const id = ++run;
+    cancelJob();
+    const id = run;
     txText.textContent = "";
     txCopy.hidden = true;
     txCopy.textContent = "Copy";
@@ -418,7 +457,7 @@
     };
     status("Looking for Instagram captions…");
     let result;
-    try { result = await transcript(code, status); }
+    try { result = await transcript(code, status, id); }
     catch (e) { if (id === run) txSrc.textContent = `Couldn't transcribe this Reel: ${e.message}.`; return; }
     finally { if (id === run) txBar.hidden = true; }
     if (id !== run) return;
@@ -484,6 +523,8 @@
     }, 100);
   }
 
+  // openSearch finds the box by its English labels; in other languages leave Ctrl+F to the browser.
+  const english = () => /^(en|$)/i.test(document.documentElement.lang);
   const KEYS = ["f", "m", " ", "arrowleft", "arrowright", "arrowup", "arrowdown"];
   addEventListener("keydown", e => {
     // Typing in story.js's editor. It's in a closed shadow root, so the target is only its host.
@@ -492,7 +533,7 @@
       menu.hidden ? closeTx() : (menu.hidden = true);
       return e.stopPropagation(); // or Instagram closes the story or post underneath too
     }
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f" && on("search")) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f" && on("search") && english()) {
       openSearch();
       e.preventDefault();
       return e.stopPropagation();
@@ -502,11 +543,13 @@
     if (t.isContentEditable || t.matches?.("textarea, select, input:not([type=range])")) return; // typing
     if (e.key === "?") {
       if (!on("menu")) return;
-      toggleMenu();
+      if (!e.repeat) toggleMenu();
     } else {
       const key = e.key.toLowerCase();
       if (!on("keys") || !KEYS.includes(key)) return;
-      if (key === " " && t.closest?.("button, a, [role=button]")) return; // Space presses the focused button
+      // Space presses the focused button. In our own panels the target is only the host (closed shadow
+      // root), so ask the root. Not for the player bar: there Space still plays/pauses.
+      if (key === " " && (t.closest?.("button, a, [role=button]") || root.activeElement?.closest(".menu, .corner"))) return;
       const fs = document.fullscreenElement;
       const story = location.pathname.startsWith("/stories/");
       const viewer = story || document.querySelector('[role="dialog"]');
@@ -519,7 +562,8 @@
       if (key === " " && !fs && !viewer && !SHORTCODE.test(location.pathname)) return;
       const v = fs instanceof HTMLVideoElement ? fs : cur || onScreen(key === " ");
       if (!v) return;
-      if (key === "f") fs ? document.exitFullscreen() : v.requestFullscreen();
+      if (e.repeat && !key.startsWith("arrow")) {} // held down: once is enough
+      else if (key === "f") fs ? document.exitFullscreen() : v.requestFullscreen();
       else if (key === "m") { const b = audioButton(v); b ? b.click() : (v.muted = !v.muted); }
       else if (key === " ") {
         // A story runs its own timer, so pause through Instagram's button or it moves on anyway.
@@ -528,8 +572,7 @@
       }
       else if (key === "arrowup" || key === "arrowdown") {
         const up = key === "arrowup";
-        if (v.muted && up) { const b = audioButton(v); b ? b.click() : (v.muted = false); }
-        v.volume = Math.round(Math.min(1, Math.max(0, v.volume + (up ? 0.1 : -0.1))) * 10) / 10;
+        setVolume(v, v.muted && !up ? 0 : Math.round(Math.min(1, Math.max(0, v.volume + (up ? 0.1 : -0.1))) * 10) / 10);
       }
       else {
         v.currentTime += key === "arrowright" ? 5 : -5;
@@ -550,8 +593,17 @@
     if (!BAR.some(on)) hide();
     if (!menu.hidden) openMenu();
   }
-  chrome.storage.sync.get({ videoOff: [] }).then(s => apply(s.videoOff));
+  chrome.storage.sync.get({ videoOff: [], volume: null, muted: true }).then(s => {
+    ({ volume, muted } = s);
+    apply(s.videoOff);
+    document.querySelectorAll("video").forEach(carry); // the ones already playing before this ran
+    restoreSoon();
+  });
   chrome.storage.onChanged.addListener((c, area) => {
-    if (area === "sync" && c.videoOff) apply(c.videoOff.newValue ?? []);
+    if (area !== "sync") return;
+    if (c.videoOff) apply(c.videoOff.newValue ?? []);
+    // Sound changed in another tab.
+    if (c.volume) volume = c.volume.newValue ?? null;
+    if (c.muted) muted = c.muted.newValue ?? true;
   });
 })();

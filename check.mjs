@@ -35,19 +35,46 @@ assert.deepEqual(autoIdentity(accts, "2").sort(), ["ds_user_id", "onlyA", "sessi
 assert.equal(autoIdentity({ ...accts, "2": { jar: b, dead: true } }, "1"), null, "dead partner is skipped");
 assert.equal(autoIdentity({ "1": { jar: a }, "3": { jar: a } }, "1"), null, "no sessionid diff = rejected");
 
-const { nextId } = await import("./src/switch.js");
+const { nextId, initials, switchTo, syncLive } = await import("./src/switch.js");
+assert.equal(initials("a😀b"), "A😀", "emoji stay whole");
+assert.equal(initials("jane doe"), "JD");
 const ring = { a: {}, b: { dead: true }, c: {} };
 assert.equal(nextId(ring, "a"), "c", "skips a dead account");
 assert.equal(nextId(ring, "c"), "a", "wraps round");
 assert.equal(nextId({ a: {} }, "a"), undefined, "no other live account");
 
-const { step } = await import("./src/limit.js");
-let t = 1e12, s = { used: 0, last: t, until: 0 };
-for (let i = 0; i < 180; i++) s = step(s, t += 1000, true);
-assert.equal(s.until, t + 5 * 60e3, "3 visible minutes start the block");
-assert.equal(step(s, t + 60e3, true), s, "nothing counts while blocked");
-assert.equal(step(s, s.until + 1, true).used, 0, "block ends with a fresh clock");
-assert.equal(step({ used: 1e5, last: t, until: 0 }, t + 1000, false).used, 1e5, "hidden tab doesn't count");
-assert.equal(step({ used: 1e5, last: t, until: 0 }, t + 6 * 60e3, true).used, 0, "long break resets usage");
+// Switching, against an in-memory browser.
+let live, state;
+const login = uid => [c("mid", "M"), c("sessionid", `${uid}%3Atok`), c("ds_user_id", uid)];
+const saved = uid => ({ label: `n${uid}`, username: `n${uid}`, jar: login(uid), dead: false });
+Object.assign(chrome, {
+  cookies: {
+    getAll: async () => structuredClone(live),
+    set: async d => { live = [...live.filter(x => x.name !== d.name), { ...base, name: d.name, value: d.value }]; },
+    remove: async d => { live = live.filter(x => x.name !== d.name); },
+  },
+  storage: { local: { get: async d => structuredClone({ ...d, ...state }), set: async p => Object.assign(state, structuredClone(p)) } },
+  tabs: { query: async () => [] },
+  action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
+});
+const session = () => live.find(x => x.name === "sessionid")?.value;
+
+live = login("1"); state = { accounts: { 1: saved("1"), 2: saved("2") }, active: "1" };
+await switchTo("2");
+assert.equal(session(), "2%3Atok");
+live.find(x => x.name === "ds_user_id").value = "1"; // a late response to an old tab of account 1
+await syncLive();
+assert.equal(state.active, "2", "sessionid decides who is logged in");
+assert.equal(state.accounts[1].jar.find(x => x.name === "sessionid").value, "1%3Atok", "account 1 keeps its own login");
+
+live = login("3"); state = { accounts: { 1: saved("1") }, active: "1" };
+await syncLive();
+assert.equal(state.active, null, "an unsaved login isn't shown as the old account");
+await switchTo("1");
+assert.equal(liveUid(state.accounts[3].jar), "3", "a switch saves the login it replaces");
+
+live = login("3"); state = { accounts: { 1: saved("1") }, active: null, forgot: "3" };
+await switchTo("1");
+assert.ok(!state.accounts[3], "a deleted account stays deleted");
 
 console.log("ok");

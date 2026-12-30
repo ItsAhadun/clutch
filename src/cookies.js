@@ -7,10 +7,16 @@ export function urlFor(c) {
 
 export async function snapshot() {
   const cookies = await chrome.cookies.getAll({ domain: IG_DOMAIN });
-  return cookies.map(({ name, value, domain, path, secure, httpOnly, sameSite,
+  const jar = cookies.map(({ name, value, domain, path, secure, httpOnly, sameSite,
                         hostOnly, session, expirationDate, partitionKey }) =>
     ({ name, value, domain, path, secure, httpOnly, sameSite,
        hostOnly, session, expirationDate, partitionKey }));
+  // A late response to a tab of the previous account can put its ds_user_id back after a switch, which
+  // would file this session under the wrong account. sessionid ("<uid>%3A…") starts with the real one.
+  const uid = /^\d+(?=%3A|:)/.exec(jar.find(c => c.name === "sessionid")?.value ?? "")?.[0];
+  const ds = jar.find(c => c.name === "ds_user_id");
+  if (uid && ds) ds.value = uid;
+  return jar;
 }
 
 // ds_user_id of the logged-in account, or undefined when the jar holds no live session.

@@ -39,7 +39,8 @@ function card(id, a, active, next) {
 
   const main = li.querySelector(".main");
   if (active) main.setAttribute("aria-current", "true");
-  main.onclick = async () => { if (!active && await send({ type: "switch", id })) window.close(); };
+  // A dead active one too: its cookies may only have been cleared, and the saved login still works.
+  main.onclick = async () => { if ((!active || a.dead) && await send({ type: "switch", id })) window.close(); };
 
   li.querySelector(".edit").onclick = () => {
     const input = Object.assign(document.createElement("input"), { className: "rename-input", value: a.label });
@@ -48,10 +49,14 @@ function card(id, a, active, next) {
       if (done) return;
       done = true;
       const label = input.value.trim();
+      row.replaceWith(main);
       if (save && label && label !== a.label) send({ type: "rename", id, label }); // storage change re-renders
-      else row.replaceWith(main);
+      else render(); // catch up with anything that changed while typing
     };
-    input.onkeydown = e => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); };
+    input.onkeydown = e => {
+      if (e.key === "Enter") finish(true);
+      if (e.key === "Escape") { e.preventDefault(); finish(false); } // or it closes the popup
+    };
     input.onblur = () => finish(true);
     // An input nested in a <button> can't take focus, so swap the whole row.
     const row = Object.assign(document.createElement("div"), { className: "main" });
@@ -72,12 +77,18 @@ function card(id, a, active, next) {
   return li;
 }
 
+let shown; // what the list was last drawn from
 async function render() {
   const { accounts, active, settings } = await getState();
+  if ($(".rename-input")) return; // finish() renders once the name is in
   const ids = Object.keys(accounts);
   $("#empty").hidden = ids.length > 0;
   const next = nextId(accounts, active);
-  $("#list").replaceChildren(...ids.map(id => card(id, accounts[id], id === active, id === next)));
+  // Instagram renews its cookies all the time, and each renewal lands here. Redraw only for a visible
+  // change, or an armed "Delete?" resets by itself.
+  const now = JSON.stringify([active, ids.map(id => [id, accounts[id].label, accounts[id].dead])]);
+  if (now !== shown) $("#list").replaceChildren(...ids.map(id => card(id, accounts[id], id === active, id === next)));
+  shown = now;
   $("#goHome").checked = settings.goHome;
   $("#clearStorage").checked = settings.clearStorage;
   // Video prefs live in sync: video.js is a content script and can't read the locked-down local area.
@@ -106,7 +117,7 @@ for (const el of [$("#goHome"), $("#clearStorage")]) {
 // Chromium has no API to set a shortcut from the extension, so send the user to the browser's page.
 $("#shortcut").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
 
-// Only what the popup shows: the usage-limit clock writes every second and would wipe a rename mid-typing.
+// Only what the popup shows: rendering for anything else would wipe a rename mid-typing.
 chrome.storage.onChanged.addListener(c => { if (c.accounts || c.active || c.settings || c.videoOff) render(); });
 render();
 send({ type: "fixNames" });

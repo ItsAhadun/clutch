@@ -40,7 +40,7 @@
       btn.classList.add("err");
       btn.textContent = "Not sent, try again";
     };
-    ig("CometRelay").commitMutation(env, {
+    try { ig("CometRelay").commitMutation(env, {
       mutation: ig("IGDGenericTemplatePostbackCTAButtonOffMsysMutation.graphql"),
       variables: { input: {
         ig_thread_igid: threadId,
@@ -54,7 +54,7 @@
         btn.textContent = title;
       },
       onError: failed,
-    });
+    }); } catch (e) { console.warn("[clutch] DM button:", e); failed(); } // Instagram renamed a module
   }
 
   // footer: the IGDMessageListStandardXMAFooter fiber; titleEl: the box it drew the title in.

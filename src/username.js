@@ -7,7 +7,8 @@ const APP_ID = "936619743392459";
 async function lookup(appId) {
   try {
     const r = await fetch("https://www.instagram.com/api/v1/accounts/edit/web_form_data/",
-      { headers: { "X-IG-App-ID": appId }, credentials: "include" });
+      // A switch waits for this, so give up rather than hang.
+      { headers: { "X-IG-App-ID": appId }, credentials: "include", signal: AbortSignal.timeout(4000) });
     return r.ok ? (await r.json()).form_data?.username : undefined;
   } catch {}
 }
@@ -15,11 +16,12 @@ async function lookup(appId) {
 // Username of the account logged in right now, or undefined. Tries from an open Instagram tab
 // first: that request is same-origin, so the login cookies always go along.
 export async function fetchUsername() {
-  const [tab] = await chrome.tabs.query({ url: "https://www.instagram.com/*" });
+  const tab = (await chrome.tabs.query({ url: "https://www.instagram.com/*" })).find(t => !t.incognito);
   if (tab) {
     try {
+      // injectImmediately: otherwise it waits for a page that's still loading.
       const [{ result }] = await chrome.scripting.executeScript(
-        { target: { tabId: tab.id }, func: lookup, args: [APP_ID] });
+        { target: { tabId: tab.id }, injectImmediately: true, func: lookup, args: [APP_ID] });
       if (result) return result;
     } catch {}
   }

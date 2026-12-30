@@ -9,14 +9,16 @@ const COLORS = ["#d62976", "#4f5bd5", "#fa7e1e", "#1b9e77", "#7b3fbf", "#0a7ea4"
 // id === null signs out locally: identity cookies are dropped but the session stays
 // valid server-side (unlike IG's own Log out), so a second account can be logged in.
 export async function switchTo(id) {
-  const { accounts, active, identityNames, settings } = await getState();
+  const { accounts, forgot, identityNames, settings } = await getState();
   if (id !== null && !accounts[id]) return;
-  const identity = new Set(identityNames ?? DEFAULT_IDENTITY);
+  // Defaults too: identityNames comes from comparing two accounts, and a third may differ in others.
+  const identity = new Set([...DEFAULT_IDENTITY, ...(identityNames ?? [])]);
 
-  // Freshness: IG rotates tokens mid-session, so save the outgoing jar now.
-  // Only when the live jar really is that account — never overwrite with a logged-out one.
+  // Freshness: IG rotates tokens mid-session, so save the outgoing jar now, under whichever account
+  // is really logged in. One that was never saved is added, or the switch would throw its login away.
   const live = await snapshot();
-  if (accounts[active] && liveUid(live) === active) accounts[active].jar = live;
+  const uid = liveUid(live);
+  if (uid && (accounts[uid] || uid !== forgot)) accounts[uid] = { label: uid, ...accounts[uid], jar: live, dead: false };
 
   if (settings.clearStorage) {
     // Never cookies: true here — it works at registrable-domain granularity and would wipe device cookies.
@@ -30,6 +32,7 @@ export async function switchTo(id) {
     for (const c of accounts[id].jar) if (identity.has(c.name)) await writeCookie(c);
     // Looked up once, with the new cookies already live. Labels can be renamed, so not those.
     accounts[id].username ??= await fetchUsername();
+    if (accounts[id].label === id) accounts[id].label = accounts[id].username ?? id; // saved by a switch, never named
   }
 
   await setState({ accounts, active: id });
@@ -40,7 +43,8 @@ export async function switchTo(id) {
   const u = accounts[id]?.username;
   const url = u ? `${HOME}${u}/saved/all-posts/` : HOME;
   const tabs = await chrome.tabs.query({ url: "*://*.instagram.com/*" });
-  for (const t of tabs) settings.goHome ? chrome.tabs.update(t.id, { url }) : chrome.tabs.reload(t.id);
+  // Incognito tabs have their own cookies, which a switch doesn't touch.
+  for (const t of tabs) if (!t.incognito) settings.goHome ? chrome.tabs.update(t.id, { url }) : chrome.tabs.reload(t.id);
 }
 
 // Where the shortcut goes: the first live account after the active one, wrapping round.
@@ -69,13 +73,15 @@ export async function syncLive() {
   } else if (!uid && accounts[active] && !accounts[active].dead) {
     accounts[active].dead = true;
     await setState({ accounts });
+  } else if (uid && active) {
+    await setState({ active: null }); // logged in to an account that isn't saved
   } else return;
   await refreshBadge();
 }
 
 export const initials = label => {
-  const words = label.trim().split(/\s+/);
-  return (words.length > 1 ? words.map(w => w[0]).join("") : label).slice(0, 2).toUpperCase();
+  const words = label.trim().split(/\s+/).map(w => [...w]); // spread, so an emoji isn't cut in half
+  return (words.length > 1 ? words.map(w => w[0]) : words[0]).slice(0, 2).join("").toUpperCase();
 };
 
 // Same color on the badge and the popup avatar, so they read as one thing.

@@ -31,7 +31,7 @@ const load = () => asr ??= pipeline("automatic-speech-recognition", "onnx-commun
 }).catch(e => { asr = null; throw e; });
 
 // status(text, fraction): fraction is 0–1, or undefined while there's nothing to measure.
-export async function transcribe(url, status = () => {}) {
+export async function transcribe(url, status = () => {}, cancelled = () => false) {
   report = status;
   status("Getting the Reel's audio…");
   const [audio, asr] = await Promise.all([read_audio(url, 16000), load()]);
@@ -44,7 +44,8 @@ export async function transcribe(url, status = () => {}) {
   const jump = (CHUNK - 2 * STRIDE) * 16000;
   const parts = 1 + Math.max(0, Math.ceil((audio.length - CHUNK * 16000) / jump));
   let lang, part = 0;
-  const prefix = (ids, logits) => {
+  const prefix = (ids, logits) => { // runs for every token
+    if (cancelled()) throw new Error("cancelled");
     for (let i = 0; i < ids.length; i++) {
       const d = logits[i].data, step = ids[i].length;
       if (step === 1) { // a new chunk starts; a single chunk has no progress to measure
@@ -73,10 +74,12 @@ const CDN = /^https:\/\/[\w.-]+\.(cdninstagram\.com|fbcdn\.net)\//;
 // A port, not sendMessage, so progress can stream back before the result.
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== "transcribe" || !port.sender?.tab) return;
-  const send = m => { try { port.postMessage(m); } catch {} }; // the tab may have closed the panel or left
+  let gone = false; // the panel or its tab was closed: stop, rather than keep 8 threads busy for nobody
+  port.onDisconnect.addListener(() => { gone = true; });
+  const send = m => { try { port.postMessage(m); } catch {} };
   port.onMessage.addListener(async ({ url }) => {
     if (!CDN.test(url)) return send({ error: "that isn't an Instagram video file" });
-    try { send({ result: await transcribe(url, (text, progress) => send({ status: text, progress })) }); }
+    try { send({ result: await transcribe(url, (text, progress) => send({ status: text, progress }), () => gone) }); }
     catch (e) { send({ error: e.message }); }
   });
 });
