@@ -188,12 +188,14 @@
   // so it skips anything from inside the data-clutch-editor host instead.
   for (const t of ["keydown", "keyup", "keypress"]) dialog.addEventListener(t, e => e.stopPropagation());
 
-  bubble.onclick = () => picker.click();
+  // One at a time: Instagram keeps a single story in the making.
+  const making = () => bubble.classList.contains("busy");
+  bubble.onclick = () => { if (!making()) picker.click(); };
   let picked; // the latest file chosen, while it loads
   picker.onchange = async () => {
     const file = picker.files[0];
     picker.value = "";
-    if (!file) return;
+    if (!file || making()) return;
     picked = file;
     let s;
     try { s = await load(file); }
@@ -532,7 +534,7 @@
     }
     if (s.video && !s.music && !edited(s) && (asIs(s) || !MIME)) return [s.file];
     if (!MIME) throw new Error("this browser can't record MP4");
-    toast("Making your story. Keep this tab open.");
+    toast("Making your story. Stay on this tab.");
     const c = Object.assign(document.createElement("canvas"), { width: W, height: H }), g = c.getContext("2d");
     const a = audio(), dest = a.createMediaStreamDestination();
     await Promise.race([a.resume(), sleep(1000)]);

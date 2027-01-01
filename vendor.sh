@@ -8,5 +8,10 @@ mkdir -p "$tmp/t" "$tmp/o" vendor
 tar xzf "$tmp"/huggingface-transformers-*.tgz -C "$tmp/t"
 tar xzf "$tmp"/onnxruntime-web-*.tgz -C "$tmp/o"
 cp "$tmp/t/package/dist/transformers.min.js" "$tmp/t/package/LICENSE" vendor/
-cp "$tmp/o/package/dist/ort-wasm-simd-threaded.mjs" "$tmp/o/package/dist/ort-wasm-simd-threaded.wasm" vendor/
+cp "$tmp"/o/package/dist/ort-wasm-simd-threaded.asyncify.mjs "$tmp"/o/package/dist/ort-wasm-simd-threaded.asyncify.wasm vendor/ # the WebGPU build
+# TinyASR isn't on npm: a fixed commit, checked against the hash of the file that was tested.
+tiny=https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+curl -fsSL --retry 3 -o vendor/tinyasr.wasm $tiny/web/tinyasr-relaxed.wasm
+curl -fsSL --retry 3 -o vendor/TINYASR-LICENSE $tiny/LICENSE
+echo "02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d  vendor/tinyasr.wasm" | sha256sum -c -
 rm -rf "$tmp"

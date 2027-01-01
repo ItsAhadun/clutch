@@ -68,7 +68,8 @@ function card(id, a, active, next) {
   // Two-step delete instead of confirm(): first click arms, second click deletes.
   const del = li.querySelector(".del");
   let armed;
-  del.onclick = () => {
+  del.onclick = e => {
+    if (e.detail > 1) return; // a double click isn't a confirmation
     if (armed) return send({ type: "delete", id });
     armed = setTimeout(() => { armed = null; del.classList.remove("confirm"); del.innerHTML = ICON.trash; }, 3000);
     del.classList.add("confirm");
@@ -76,6 +77,12 @@ function card(id, a, active, next) {
   };
   return li;
 }
+
+const MODEL_NOTES = {
+  auto: "Whisper on an NVIDIA or Apple graphics chip, TinyASR on everything else.",
+  accurate: "Whisper large-v3-turbo. Needs a graphics chip, built-in ones are slower. Downloads 566 MB once and takes 3 GB of memory while loaded.",
+  light: "TinyASR by Telegram. Quick on any computer. Downloads about 40 MB once per group of languages.",
+};
 
 let shown; // what the list was last drawn from
 async function render() {
@@ -92,12 +99,18 @@ async function render() {
   $("#goHome").checked = settings.goHome;
   $("#clearStorage").checked = settings.clearStorage;
   // Video prefs live in sync: video.js is a content script and can't read the locked-down local area.
-  const { videoOff } = await chrome.storage.sync.get({ videoOff: [] });
-  for (const b of videoBoxes) b.checked = !videoOff.includes(b.dataset.video);
+  const { videoOff, model } = await chrome.storage.sync.get({ videoOff: [], model: "auto" });
+  for (const b of videoBoxes) { b.checked = !videoOff.includes(b.dataset.video); b.disabled = false; }
+  document.querySelector(`[name=model][value=${model}]`).checked = true;
+  $("#modelNote").textContent = MODEL_NOTES[model];
 }
 
 const videoBoxes = [...document.querySelectorAll("[data-video]")];
+// sw.js and offscreen.js act on it.
+for (const r of document.querySelectorAll("[name=model]")) r.onchange = () => chrome.storage.sync.set({ model: r.value });
+
 for (const b of videoBoxes) {
+  b.disabled = true; // until render() has ticked them, or the first click would save the rest as off
   b.onchange = () => chrome.storage.sync.set({
     videoOff: videoBoxes.filter(x => !x.checked).map(x => x.dataset.video),
   });
@@ -118,7 +131,7 @@ for (const el of [$("#goHome"), $("#clearStorage")]) {
 $("#shortcut").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
 
 // Only what the popup shows: rendering for anything else would wipe a rename mid-typing.
-chrome.storage.onChanged.addListener(c => { if (c.accounts || c.active || c.settings || c.videoOff) render(); });
+chrome.storage.onChanged.addListener(c => { if (c.accounts || c.active || c.settings || c.videoOff || c.model) render(); });
 render();
 send({ type: "fixNames" });
 // "Alt+Shift+S" on Windows and Linux, "⇧⌥S" on macOS: one key cap each.

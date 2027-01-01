@@ -13,5 +13,9 @@
   // goes hidden: a page opened in a background tab saw that before the setting was in, and has to
   // hear that it's visible now.
   for (const t of ["visibilitychange", "webkitvisibilitychange"])
-    addEventListener(t, e => { if (on() && reallyHidden.call(document)) e.stopImmediatePropagation(); }, true);
+    addEventListener(t, e => {
+      if (!on() || !reallyHidden.call(document)) return;
+      e.stopImmediatePropagation();
+      document.dispatchEvent(new Event("clutch:hidden")); // video.js can't hear it either, and unloads the speech model on it
+    }, true);
 })();

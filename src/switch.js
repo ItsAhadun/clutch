@@ -1,5 +1,5 @@
 import { snapshot, liveUid, writeCookie, removeCookie } from "./cookies.js";
-import { DEFAULT_IDENTITY } from "./identity.js";
+import { DEFAULT_IDENTITY, DEVICE } from "./identity.js";
 import { getState, setState } from "./store.js";
 import { fetchUsername } from "./username.js";
 
@@ -12,13 +12,14 @@ export async function switchTo(id) {
   const { accounts, forgot, identityNames, settings } = await getState();
   if (id !== null && !accounts[id]) return;
   // Defaults too: identityNames comes from comparing two accounts, and a third may differ in others.
-  const identity = new Set([...DEFAULT_IDENTITY, ...(identityNames ?? [])]);
+  const identity = new Set([...DEFAULT_IDENTITY, ...(identityNames ?? []).filter(n => !DEVICE.has(n))]);
 
   // Freshness: IG rotates tokens mid-session, so save the outgoing jar now, under whichever account
   // is really logged in. One that was never saved is added, or the switch would throw its login away.
   const live = await snapshot();
   const uid = liveUid(live);
   if (uid && (accounts[uid] || uid !== forgot)) accounts[uid] = { label: uid, ...accounts[uid], jar: live, dead: false };
+  await setState({ accounts }); // before its cookies go: a switch cut short must not lose the login
 
   if (settings.clearStorage) {
     // Never cookies: true here — it works at registrable-domain granularity and would wipe device cookies.
@@ -30,21 +31,31 @@ export async function switchTo(id) {
   for (const c of live) if (identity.has(c.name)) await removeCookie(c);
   if (id !== null) {
     for (const c of accounts[id].jar) if (identity.has(c.name)) await writeCookie(c);
-    // Looked up once, with the new cookies already live. Labels can be renamed, so not those.
-    accounts[id].username ??= await fetchUsername();
-    if (accounts[id].label === id) accounts[id].label = accounts[id].username ?? id; // saved by a switch, never named
   }
 
-  await setState({ accounts, active: id });
+  await setState({ accounts, active: id, forgot: null }); // forgot was for the login that's gone now
   await refreshBadge();
 
   // Every IG tab, not just the active one: a stale background tab would act as the new account under the old UI.
   // ponytail: cached username goes stale if renamed on IG; drop it from the account to re-fetch.
-  const u = accounts[id]?.username;
-  const url = u ? `${HOME}${u}/saved/all-posts/` : HOME;
-  const tabs = await chrome.tabs.query({ url: "*://*.instagram.com/*" });
+  const saved = u => `${HOME}${u}/saved/all-posts/`;
+  const a = accounts[id];
   // Incognito tabs have their own cookies, which a switch doesn't touch.
-  for (const t of tabs) if (!t.incognito) settings.goHome ? chrome.tabs.update(t.id, { url }) : chrome.tabs.reload(t.id);
+  const tabs = (await chrome.tabs.query({ url: "*://*.instagram.com/*" })).filter(t => !t.incognito);
+  for (const t of tabs)
+    settings.goHome ? chrome.tabs.update(t.id, { url: a?.username ? saved(a.username) : HOME }) : chrome.tabs.reload(t.id);
+  if (!a || a.username) return;
+
+  // Looked up once, with the new cookies live and after the tabs moved on: it can take seconds, in which
+  // the old pages would act as the new account. Labels can be renamed, so not those.
+  a.username = await fetchUsername();
+  if (!a.username) return;
+  if (a.label === id) a.label = a.username; // saved by a switch, never named
+  await setState({ accounts });
+  await refreshBadge();
+  // Only tabs still where they were sent: the others are in use by now.
+  if (settings.goHome) for (const t of await chrome.tabs.query({ url: HOME }))
+    if (!t.incognito) chrome.tabs.update(t.id, { url: saved(a.username) });
 }
 
 // Where the shortcut goes: the first live account after the active one, wrapping round.

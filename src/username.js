@@ -16,12 +16,14 @@ async function lookup(appId) {
 // Username of the account logged in right now, or undefined. Tries from an open Instagram tab
 // first: that request is same-origin, so the login cookies always go along.
 export async function fetchUsername() {
-  const tab = (await chrome.tabs.query({ url: "https://www.instagram.com/*" })).find(t => !t.incognito);
+  const tab = (await chrome.tabs.query({ url: "https://www.instagram.com/*" })).find(t => !t.incognito && !t.discarded && !t.frozen);
   if (tab) {
     try {
       // injectImmediately: otherwise it waits for a page that's still loading.
-      const [{ result }] = await chrome.scripting.executeScript(
-        { target: { tabId: tab.id }, injectImmediately: true, func: lookup, args: [APP_ID] });
+      // A tab that doesn't answer mustn't hold up every switch after this one.
+      const [{ result }] = await Promise.race([chrome.scripting.executeScript(
+        { target: { tabId: tab.id }, injectImmediately: true, func: lookup, args: [APP_ID] }),
+        new Promise((_, fail) => setTimeout(fail, 5000))]);
       if (result) return result;
     } catch {}
   }

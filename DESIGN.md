@@ -13,7 +13,7 @@ new screens match the existing ones.
 | Setup card | `intro.js` | literal values in its shadow-root `<style>` |
 | Corner `?` button, feature menu, transcript panel | `video.js` | `.corner, .menu` rule in its shadow-root `<style>` |
 
-**Out of scope: the video player bar** (`.bar`: seek, volume, speed, fullscreen, CC) in `video.js`.
+**Out of scope: the video player bar** (`.bar`: seek, speed, fullscreen, CC) in `video.js`.
 It keeps its own look: a gradient overlay, the `#e8458f` range accent and a `#8f98ff` focus ring.
 Don't restyle it with these tokens, and don't let new rules leak into it. Scope new rules in
 `video.js` under `.menu` or `.corner`, never as bare element selectors.
@@ -86,6 +86,10 @@ first click arms it and shows a red `Delete?` key.
 **Toggle:** a 34×20 track with a 5px radius in `--cap`, with an inner shadow. The knob is a
 14×14 square with a 3px radius: muted on the left when off, pink on the right when on. It moves
 in 0.12s. Use a native `<input type="checkbox">` with `appearance: none`.
+
+**Choice:** one of two to four options, as a row of `.key` labels around native radio inputs. The picked
+key stays pressed in (`translateY(2px)`, 1px edge) with `--pink` text. A muted 12px line under the row
+explains the picked option.
 
 **Panel** (for anything injected into Instagram): `--bg` background, a 1px `--line` border, 10px
 radius, 16px padding and `box-shadow: 0 12px 40px rgba(0,0,0,.5)`. It rises 6px over 0.16s when it

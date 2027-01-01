@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Clutch",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "minimum_chrome_version": "133",
   "permissions": [
     "cookies",
@@ -9,6 +9,8 @@
     "browsingData",
     "scripting",
     "offscreen",
+    "unlimitedStorage",
+    "system.memory",
     "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [

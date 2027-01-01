@@ -62,8 +62,9 @@
     const p = footer.memoizedProps;
     const src = relayEnv(footer)?.getStore().getSource();
     const xma = src?.get(p.standardXMARef?.__id);
+    if (!xma) return false; // not loaded yet
     // Instagram's own early-return case; anything else it draws itself.
-    if (!xma || p.contentType !== "INSTAGRAM_GENERIC_MESSAGE_XMA" || p.hasPreviewImage === true ||
+    if (p.contentType !== "INSTAGRAM_GENERIC_MESSAGE_XMA" || p.hasPreviewImage === true ||
         !empty(xma.caption_body_text) || !empty(xma.subtitle_text)) return;
     const ctas = (xma.cta_buttons?.__refs || []).map(id => src.get(id)).filter(Boolean);
     const threadId = src.get(p.viewerThreadRef?.__id)?.thread_id;
@@ -96,7 +97,9 @@
     if (root.childElementCount > 1) titleEl.after(host);
   }
 
-  const seen = new WeakSet();
+  const seen = new WeakSet(), tries = new WeakMap();
+  // Instagram may still be loading the message or the code that draws it: look again a few times.
+  const again = span => { const n = (tries.get(span) ?? 0) + 1; tries.set(span, n); if (n < 5) { seen.delete(span); setTimeout(scan, 1000); } };
   function scan() {
     if (!location.pathname.startsWith("/direct/")) return;
     for (const span of document.querySelectorAll('main span[dir="auto"]')) {
@@ -110,7 +113,8 @@
       while (el && !(el.stateNode instanceof Element)) el = el.child;
       const titleEl = el?.stateNode;
       if (!titleEl || titleEl.nextElementSibling?.hasAttribute("data-clutch-cta")) continue;
-      try { addButtons(f, titleEl); } catch (e) { console.warn("[clutch] DM buttons:", e); }
+      try { if (addButtons(f, titleEl) === false) again(span); }
+      catch (e) { console.warn("[clutch] DM buttons:", e); again(span); }
     }
   }
 

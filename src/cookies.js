@@ -5,6 +5,8 @@ export function urlFor(c) {
   return `${c.secure ? "https" : "http"}://${host}${c.path}`;
 }
 
+const sessionUid = jar => /^\d+(?=%3A|:)/.exec(jar.find(c => c.name === "sessionid")?.value ?? "")?.[0];
+
 export async function snapshot() {
   const cookies = await chrome.cookies.getAll({ domain: IG_DOMAIN });
   const jar = cookies.map(({ name, value, domain, path, secure, httpOnly, sameSite,
@@ -13,7 +15,7 @@ export async function snapshot() {
        hostOnly, session, expirationDate, partitionKey }));
   // A late response to a tab of the previous account can put its ds_user_id back after a switch, which
   // would file this session under the wrong account. sessionid ("<uid>%3A…") starts with the real one.
-  const uid = /^\d+(?=%3A|:)/.exec(jar.find(c => c.name === "sessionid")?.value ?? "")?.[0];
+  const uid = sessionUid(jar);
   const ds = jar.find(c => c.name === "ds_user_id");
   if (uid && ds) ds.value = uid;
   return jar;
@@ -22,7 +24,7 @@ export async function snapshot() {
 // ds_user_id of the logged-in account, or undefined when the jar holds no live session.
 export function liveUid(jar) {
   if (!jar.some(c => c.name === "sessionid" && c.value)) return;
-  return jar.find(c => c.name === "ds_user_id")?.value;
+  return jar.find(c => c.name === "ds_user_id")?.value ?? sessionUid(jar);
 }
 
 // hostOnly / session / storeId are read-only on Cookie and can't be passed to set();

@@ -100,6 +100,12 @@
   .toggle input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 3px;
                          background: var(--muted); transition: transform .12s, background .12s; }
   .toggle input:checked::after { background: var(--pink); transform: translateX(14px); }
+  /* One of a few: a row of keys, the picked one held down. */
+  .choice { display: flex; gap: 6px; margin-top: 4px; }
+  .choice .key { flex: auto; text-align: center; }
+  .choice input { position: absolute; opacity: 0; pointer-events: none; }
+  .choice .key:has(:checked) { color: var(--pink); transform: translateY(2px); box-shadow: inset 0 -1px 0 var(--cap-edge); }
+  .choice .key:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; }
 </style>
 </head>
 <body>
@@ -138,7 +144,9 @@
 
       <h2 class="group">Video player</h2>
       <label class="toggle"><span>Seek bar</span><input type="checkbox" data-video="seek"></label>
-      <label class="toggle"><span>Volume slider</span><input type="checkbox" data-video="volume"></label>
+      <label class="toggle"><span>Remember volume
+        <small>Keep the volume and sound on/off you last set</small></span>
+        <input type="checkbox" data-video="volume"></label>
       <label class="toggle"><span>Playback speed</span><input type="checkbox" data-video="speed"></label>
       <label class="toggle"><span>Fullscreen button</span><input type="checkbox" data-video="fullscreen"></label>
       <label class="toggle"><span>Transcript button
@@ -160,6 +168,14 @@
         <small>Lists everything the extension does</small></span>
         <input type="checkbox" data-video="menu"></label>
       <label class="toggle"><span>Corner <kbd>?</kbd> button</span><input type="checkbox" data-video="corner"></label>
+
+      <h2 class="group" id="modelTitle">Transcript model</h2>
+      <div class="choice" role="radiogroup" aria-labelledby="modelTitle" aria-describedby="modelNote">
+        <label class="key"><input type="radio" name="model" value="auto">Automatic</label>
+        <label class="key"><input type="radio" name="model" value="accurate">Most accurate</label>
+        <label class="key"><input type="radio" name="model" value="light">Light</label>
+      </div>
+      <p class="note" id="modelNote"></p>
     </div>
   </details>
 </main>

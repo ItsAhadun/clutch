@@ -23,9 +23,11 @@ const autoLabel = (id, label) => label === id || /^Account \d+$/.test(label);
 const shortcutKeys = async () =>
   (await chrome.commands.getAll()).find(c => c.name === "toggle-account")?.shortcut ?? "";
 
+let opened = 0; // when offscreen.js was last opened
+
 // The only messages content scripts may send (intro card, feature menu, transcript); the rest is
 // popup-only. The transcription itself goes over a port straight to offscreen.js.
-const TAB_MESSAGES = ["intro", "shortcut", "transcriber"];
+const TAB_MESSAGES = ["intro", "shortcut", "transcriber", "warm"];
 
 const handlers = {
   switch: ({ id }) => switchTo(id),
@@ -70,10 +72,35 @@ const handlers = {
 
   // Opens offscreen.js, which runs speech-to-text for Reels without captions. Runs inside locked(),
   // so two CC clicks can't both try to create it.
-  async transcriber() {
-    if (await chrome.offscreen.hasDocument()) return;
-    await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["WORKERS"],
+  // died: it closed itself during a job started at that time, and may not be quite gone yet. Not if
+  // another tab's job already had it opened again.
+  async transcriber({ died }) {
+    await chrome.storage.local.set({ transcribed: true });
+    if (died > opened) await chrome.offscreen.closeDocument().catch(() => {});
+    await handlers.openTranscriber();
+  },
+
+  // The same ahead of time, for someone who has used CC before. False: not opened.
+  async warm() {
+    const { transcribed } = await chrome.storage.local.get({ transcribed: false });
+    return transcribed && await handlers.openTranscriber(true);
+  },
+
+  // Whisper needs about 3 GB of memory, some of which Windows can make room for. If its page runs out and
+  // crashes, Chrome stops the whole extension, account switching included, until it's reloaded. So TinyASR
+  // when memory is short, and on a computer with 8 GB unless Whisper was picked and CC pressed. (Not
+  // navigator.deviceMemory: Brave makes that up.)
+  async openTranscriber(ahead) {
+    if (await chrome.offscreen.hasDocument()) return true;
+    const { model } = await chrome.storage.sync.get({ model: "auto" });
+    const { capacity, availableCapacity } = await chrome.system.memory.getInfo();
+    const picked = model === "accurate";
+    const low = model !== "light" && (availableCapacity < 2.5e9 || capacity < 10e9 && (ahead || !picked));
+    if (low && picked && ahead) return false; // there may be room by the time CC is pressed
+    await chrome.offscreen.createDocument({ url: `offscreen.html?model=${low ? "light" : model}${low && picked ? "&low" : ""}`, reasons: ["WORKERS"],
       justification: "Transcribes Reels on this computer with a speech-to-text model." });
+    opened = Date.now();
+    return true;
   },
 
   async rename({ id, label }) {
@@ -87,7 +114,9 @@ const handlers = {
   async delete({ id }) {
     const { accounts, active, forgot } = await getState();
     delete accounts[id];
-    await setState({ accounts, ...(active === id ? { active: null, forgot: id } : { active, forgot }) });
+    // Only while logged in to it. Otherwise a later login to the same account wouldn't be saved.
+    const live = liveUid(await snapshot()) === id;
+    await setState({ accounts, active: active === id ? null : active, forgot: live ? id : forgot });
     await refreshBadge();
   },
 };
@@ -118,6 +147,12 @@ chrome.cookies.onChanged.addListener(({ cookie }) => {
   if (!cookie.domain.endsWith(IG_DOMAIN)) return;
   clearTimeout(timer);
   timer = setTimeout(() => locked(syncLive).catch(console.error), 2000);
+});
+
+// Another speech model picked in the popup: the next CC opens the page again, with that one. A
+// transcription that's running starts over with it.
+chrome.storage.onChanged.addListener((c, area) => {
+  if (area === "sync" && c.model) locked(() => chrome.offscreen.closeDocument().catch(() => {})); // not open
 });
 
 // Badge text doesn't survive a browser restart.

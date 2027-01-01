@@ -3,6 +3,10 @@ export const DEFAULT_IDENTITY = new Set([
   "sessionid", "ds_user_id", "csrftoken", "rur", "shbid", "shbts",
 ]);
 
+// Cookies of the browser, not of an account. They only differ between two jars when Instagram's cookies
+// were cleared in between, and have to stay put.
+export const DEVICE = new Set(["mid", "ig_did", "datr"]);
+
 // Names whose values differ between two jars ARE the identity set.
 export function diffJars(a, b) {
   const key = c => `${c.domain}|${c.path}|${c.name}`;
@@ -10,7 +14,7 @@ export function diffJars(a, b) {
   const mb = new Map(b.map(c => [key(c), c.value]));
   return [...new Set([...ma.keys(), ...mb.keys()]
     .filter(k => ma.get(k) !== mb.get(k))
-    .map(k => k.split("|").pop()))];
+    .map(k => k.split("|").pop()))].filter(n => !DEVICE.has(n));
 }
 
 // Runs after each save: diff the saved jar against another live account.

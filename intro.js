@@ -10,6 +10,7 @@
   const caps = keys && (keys.includes("+") ? keys.split("+") : [...keys]).map(k => `<kbd>${k}</kbd>`).join("");
 
   const host = document.createElement("div");
+  host.toggleAttribute("data-clutch-intro", true); // video.js leaves its keys alone
   const root = host.attachShadow({ mode: "closed" });
   // Keycap design system: tokens and rules in DESIGN.md.
   root.innerHTML = `
